@@ -204,6 +204,17 @@ canvas#wheel{width:100%; height:100%; display:block; filter:drop-shadow(0 14px 4
 .url-actions .mini-btn{padding:11px 22px; font-size:14px; border-radius:12px;}
 .copy-status{margin-top:10px; font-size:12px; font-weight:800; color:var(--yellow); min-height:1.2em;}
 
+/* TikFinity自動回転 */
+.auto-row{display:flex; align-items:center; gap:10px; margin-bottom:10px;
+  background:var(--bg2); border:1.5px solid #2c3a95; border-radius:14px; padding:10px 12px;}
+.status-dot{width:12px; height:12px; border-radius:50%; flex:none; background:#5f6fc4;}
+.status-dot.on{background:#3dff8e; box-shadow:0 0 10px #3dff8e;}
+.status-dot.err{background:#ff3d6e; box-shadow:0 0 10px #ff3d6e;}
+.status-dot.wait{background:var(--yellow); box-shadow:0 0 10px var(--yellow); animation:twinkle 1s infinite;}
+.auto-row .status-text{flex:1; font-size:13px; font-weight:800; color:#cfd8ff;}
+.check-row{display:flex; align-items:center; gap:8px; margin:8px 2px; font-size:13px; font-weight:800; color:#cfd8ff;}
+.check-row input{width:18px; height:18px; accent-color:var(--yellow); cursor:pointer;}
+
 /* 当選演出 */
 .overlay{
   position:fixed; inset:0; z-index:50; display:none;
@@ -313,6 +324,20 @@ body.shake{animation:shake .5s;}
       <div id="slotList"></div>
       <button class="url-btn" id="urlBtn">🔗 このルーレットのURLをコピー</button>
       <p class="note">URLには項目・色・当たり設定がすべて入っています。開くだけで同じルーレットが再現されます。保存スロットはブラウザに記憶されるため、ダウンロードしたファイルを自分のPCで開いて使うのがおすすめです。</p>
+    </div>
+
+    <div class="slot-section">
+      <h2>🤖 フォローで自動回転</h2>
+      <p class="sub">TikFinity(無料アプリ)と連携すると、TikTok LIVEでフォローされた瞬間に自動でルーレットが回ります。</p>
+      <div class="auto-row">
+        <span class="status-dot" id="autoDot"></span>
+        <span class="status-text" id="autoStatus">未接続</span>
+        <button class="mini-btn save" id="autoBtn">接続する</button>
+      </div>
+      <label class="check-row"><input type="checkbox" id="trigFollow" checked>フォローされたら回す</label>
+      <label class="check-row"><input type="checkbox" id="trigGift">ギフトをもらったら回す</label>
+      <label class="check-row"><input type="checkbox" id="trigShare">シェアされたら回す</label>
+      <p class="note">使い方:同じPCでTikFinityデスクトップアプリを起動してTikTokアカウントを接続 → ここの「接続する」を押すだけ。連続でフォローされた場合は順番に自動で回ります。TikFinityのイベントシミュレーターで配信前のテストもできます。</p>
     </div>
   </aside>
 </main>
@@ -601,9 +626,10 @@ function currentIndex(rot){
   const n=items.length, seg=360/n;
   return Math.floor(((360-(rot%360))%360)/seg);
 }
-function spin(){
+function spin(triggerName){
   if(spinning || items.length<2) return;
   spinning=true;
+  autoTriggerName = (typeof triggerName==='string') ? triggerName : null;
   document.getElementById('spinBtn').disabled=true;
   audio();
   const start=rotation;
@@ -628,24 +654,26 @@ function finish(idx){
   document.getElementById('spinBtn').disabled=false;
   drawWheel();
   const it=items[idx];
-  addHistory(it);
-  if(it.win) celebrate(it); else consolation(it);
+  const name=autoTriggerName; autoTriggerName=null;
+  addHistory(it, name);
+  if(it.win) celebrate(it, name); else consolation(it, name);
 }
 
 /* ===== 履歴 ===== */
 const historyEl=document.getElementById('history');
-function addHistory(it){
+function addHistory(it, name){
   const chip=document.createElement('span');
   chip.className='chip'+(it.win?' win':'');
-  chip.textContent=(it.win?'⭐ ':'')+it.text;
+  chip.textContent=(it.win?'⭐ ':'')+(name?name+'さん→':'')+it.text;
   historyEl.prepend(chip);
   while(historyEl.children.length>8) historyEl.lastChild.remove();
 }
 
 /* ===== 当選演出 ===== */
 const overlay=document.getElementById('overlay');
-function celebrate(it){
-  document.getElementById('wonItem').textContent=it.text;
+let overlayAutoTimer=null;
+function celebrate(it, name){
+  document.getElementById('wonItem').textContent = name ? `${name}さん → ${it.text}` : it.text;
   overlay.classList.add('show');
   fanfare();
   if(!reduceMotion){
@@ -653,9 +681,19 @@ function celebrate(it){
     setTimeout(()=>document.body.classList.remove('shake'),550);
     startConfetti();
   }
+  clearTimeout(overlayAutoTimer);
+  if(name!==null && name!==undefined){
+    // 自動回転のときは8秒後に自動で閉じて次のフォロワーへ
+    overlayAutoTimer=setTimeout(()=>{
+      if(overlay.classList.contains('show')){
+        overlay.classList.remove('show'); stopConfetti(); processQueue();
+      }
+    }, 8000);
+  }
 }
 document.getElementById('closeBtn').addEventListener('click',()=>{
-  overlay.classList.remove('show'); stopConfetti();
+  clearTimeout(overlayAutoTimer);
+  overlay.classList.remove('show'); stopConfetti(); processQueue();
 });
 
 /* ===== ハズレトースト & 通知 ===== */
@@ -670,7 +708,11 @@ function showToast(text, withChar){
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>toast.classList.remove('show'),3200);
 }
-function consolation(it){ womp(); showToast(it.text, true); }
+function consolation(it, name){
+  womp();
+  showToast((name?name+'さん → ':'')+it.text, true);
+  setTimeout(processQueue, 1200);
+}
 
 /* ===== 紙吹雪 ===== */
 const cCanvas=document.getElementById('confetti'), cctx=cCanvas.getContext('2d');
@@ -903,6 +945,69 @@ codeText.addEventListener('click',()=>codeText.select());
   const m=location.hash.match(/cfg=([A-Za-z0-9\-_]+)/);
   if(m && decodeCfg(m[1])) setTimeout(()=>showToast('🔗 URLからルーレットを読み込みました!', false), 400);
 })();
+
+/* ===== TikFinity連携(TikTok LIVE 自動回転) ===== */
+let autoTriggerName=null;
+let autoQueue=[];
+function enqueueAutoSpin(name){
+  autoQueue.push(name||'');
+  if(autoQueue.length<=5) processQueue();   // 念のため詰まり防止
+}
+function processQueue(){
+  if(spinning || overlay.classList.contains('show') || !autoQueue.length) return;
+  const name=autoQueue.shift();
+  showToast(`🕷️ ${name?name+'さん':'新しいフォロワー'}、ようこそ!ルーレット始動!`, false);
+  setTimeout(()=>spin(name), 900);
+}
+
+let tfSock=null, tfWant=false, tfRetry=null;
+const autoDot=document.getElementById('autoDot');
+const autoStatus=document.getElementById('autoStatus');
+const autoBtn=document.getElementById('autoBtn');
+function tfSetStatus(cls,text){
+  autoDot.className='status-dot'+(cls?' '+cls:'');
+  autoStatus.textContent=text;
+}
+function tfConnect(){
+  tfWant=true;
+  autoBtn.textContent='切断する';
+  tfSetStatus('wait','TikFinityに接続中…');
+  try{ tfSock=new WebSocket('ws://localhost:21213/'); }
+  catch(e){ tfSetStatus('err','接続できません(下の使い方を確認)'); return; }
+  tfSock.onopen=()=>tfSetStatus('on','接続OK!フォロー待機中🕷️');
+  tfSock.onmessage=ev=>{
+    let msg; try{ msg=JSON.parse(ev.data); }catch(e){ return; }
+    const evName=String(msg.event||'').toLowerCase();
+    const data=msg.data||{};
+    const name=data.nickname||data.uniqueId||'';
+    if(evName==='follow' && document.getElementById('trigFollow').checked){
+      enqueueAutoSpin(name);
+    }else if(evName==='gift' && document.getElementById('trigGift').checked){
+      // 連打ギフトは連打終了時のみ1回カウント
+      if(data.giftType===1 && data.repeatEnd===0) return;
+      enqueueAutoSpin(name);
+    }else if(evName==='share' && document.getElementById('trigShare').checked){
+      enqueueAutoSpin(name);
+    }
+  };
+  tfSock.onclose=()=>{
+    if(tfWant){
+      tfSetStatus('err','切断されました。4秒後に再接続します…');
+      clearTimeout(tfRetry);
+      tfRetry=setTimeout(tfConnect,4000);
+    }
+  };
+  tfSock.onerror=()=>{ try{ tfSock.close(); }catch(e){} };
+}
+function tfDisconnect(){
+  tfWant=false;
+  clearTimeout(tfRetry);
+  if(tfSock){ try{ tfSock.close(); }catch(e){} }
+  tfSock=null;
+  autoBtn.textContent='接続する';
+  tfSetStatus('','未接続');
+}
+autoBtn.addEventListener('click',()=>{ tfWant ? tfDisconnect() : tfConnect(); });
 
 /* ===== イベント ===== */
 document.getElementById('spinBtn').addEventListener('click',spin);
